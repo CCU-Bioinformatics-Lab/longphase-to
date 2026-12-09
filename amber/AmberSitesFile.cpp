@@ -1,5 +1,6 @@
 #include "AmberSitesFile.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <map>
@@ -110,6 +111,9 @@ std::vector<AmberSite> loadAmberSites(const std::string &filename){
 
     std::vector<AmberSite> sites;
     std::string line;
+    // 每一列至少要有上述欄位。欄位不足時拋出例外（Java 端在此是陣列越界），
+    // 由 phase 接住後改用內建的 purity 估計，而不是讀到 vector 之外。
+    const size_t minFields = static_cast<size_t>(std::max({chrIndex, posIndex, refIndex, altIndex, snpCheckIndex, freqIndex})) + 1;
 
     while(readLine(file, line)){
         if(line.empty()){
@@ -117,6 +121,11 @@ std::vector<AmberSite> loadAmberSites(const std::string &filename){
         }
 
         const std::vector<std::string> values = splitTab(line);
+        if(values.size() < minFields){
+            gzclose(file);
+            throw std::runtime_error("amber sites file has a row with " + std::to_string(values.size())
+                                     + " fields, " + std::to_string(minFields) + " expected: " + filename);
+        }
 
         const std::string &chromosome = values[chrIndex];
 

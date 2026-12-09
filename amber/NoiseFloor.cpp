@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <limits>
 #include <map>
@@ -255,7 +256,11 @@ public:
         double area = 0.0;
         for(const Entry &e : entries){
             area += e.totalPoints * heightSoFar;
-            area += e.evidencePoints * e.totalPoints / 2.0;
+            // Java 是 int 相乘（溢位時 32 位元回繞）後才轉 double。C++ 的 signed 溢位是未定義行為，
+            // 這裡以 uint32 相乘再轉回 int32，得到與 Java 相同、且有定義的值。
+            const int32_t product = static_cast<int32_t>(
+                    static_cast<uint32_t>(e.evidencePoints) * static_cast<uint32_t>(e.totalPoints));
+            area += product / 2.0;
             heightSoFar += e.evidencePoints;
         }
 

@@ -94,6 +94,14 @@ check accepted "$purple_ignored" absent "${explicit[@]}" --purple-sample=S
 check accepted "$purple_ignored" present "${explicit[@]}" --purple-sample=S --purity=0.5
 check accepted "$purple_ignored" absent "${explicit[@]}" --purple-sample=S --purity=0.5 --purple-output-dir=op
 
+# A malformed AMBER loci file (a row with too few fields) makes the AMBER prescan fail with a warning,
+# and phase continues with the built-in estimate instead of crashing.
+zcat "$res/AmberGermlineSites.38.tsv.gz" | head -1 > "$work/loci.tsv"
+printf 'chr1\n' >> "$work/loci.tsv"
+check accepted "AMBER prescan failed: amber sites file has a row with 1 fields" present \
+    --amber-loci=loci.tsv --amber-excluded-bed="$res/tumorOnlyExcludedSnp.38.bed" \
+    --cobalt-gc-profile="$res/GC_profile.1000bp.38.cnp.gz" --cobalt-excluded-regions="$res/excluded_regions.38.tsv"
+
 # Several BAM files are pooled for AMBER/COBALT only when their chromosome dictionaries match;
 # otherwise PURPLE falls back to the built-in estimate before the AMBER prescan.
 printf '@HD\tVN:1.6\n@SQ\tSN:chr1\tLN:248956422\n@SQ\tSN:chr2\tLN:242193529\n' > "$work/a.sam"
