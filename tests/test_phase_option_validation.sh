@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Check that MethylXGB tuning options are range-checked only when --methyl-xgb
-# is given, and that the AMBER/COBALT/PURPLE options stay optional. Uses a header-only VCF, a one-contig reference and an empty BAM, so
+# is given, and the PURPLE default and its options. Uses a header-only VCF, a one-contig reference and an empty BAM, so
 # no data is needed. An invocation counts as "accepted" when phase gets past
 # option parsing and prints its parameter summary, and as "rejected" when it
 # stops at option parsing with a nonzero exit status. The later exit status of
@@ -70,12 +70,16 @@ check rejected "invalid methyl-xgb-indel-threshold" present --methyl-xgb --methy
 check rejected "invalid methyl thresholds" present --methyl-xgb --meth-low=0.9 --meth-high=0.1
 check rejected "$ignored" absent --methyl-xgb --methyl-window=0
 
-# AMBER/COBALT/PURPLE options are optional: without them phase runs as before (no PURPLE warning),
-# PURPLE-only options are accepted with a warning, and a half-given AMBER pair is an error.
+# PURPLE runs by default from the bundled resource files and needs no extra option. PURPLE options
+# with --disable-purple are accepted with a warning; a --hmf-resource-dir without the files and a
+# half-given AMBER pair are errors.
 purple_ignored="the PURPLE options are ignored"
 check accepted "$purple_ignored" absent
-check accepted "$purple_ignored" present --purple-output-dir=op
-check accepted "$purple_ignored" present --purple-sample=S
+check accepted "$purple_ignored" absent --purple-output-dir=op
+check accepted "$purple_ignored" present --disable-purple --purple-output-dir=op
+check accepted "$purple_ignored" present --disable-purple --purple-sample=S
+check accepted "HMF resource file" absent --disable-purple --hmf-resource-dir="$work"
+check rejected "HMF resource file" present --hmf-resource-dir="$work"
 check rejected "--amber-loci and --amber-excluded-bed must be given together" present --amber-loci=in.vcf
 
 if [ "$fail" -ne 0 ]; then

@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <getopt.h>
+#include <unistd.h>
 #include <limits>
 
 
@@ -31,8 +32,8 @@ static const char *CORRECT_USAGE_MESSAGE =
 "   --loh                                  output LOH results. default: False\n\n"
 
 "somatic arguments:\n"
-"   --purity=[0~1]                         set sample purity directly; if omitted, use the PURPLE estimate (tumor DNA fraction)\n"
-"                                          when both the AMBER and COBALT options are given, otherwise estimate automatically.\n"
+"   --purity=[0~1]                         set sample purity directly; if omitted, use the PURPLE estimate (tumor DNA fraction),\n"
+"                                          or the built-in estimate with --disable-purple or when PURPLE cannot run.\n"
 "   --disable-calling                      disable longphase calling mode. default: False\n"
 "   --disable-pon-tag                      disable reading the VCF FILTER field PON to determine germline variants. default: False\n"
 "   --disable-refine-somatic               do not modify VCF FILTER based on somatic refinement. default: False\n"
@@ -52,7 +53,11 @@ static const char *CORRECT_USAGE_MESSAGE =
 "   --meth-high=[0~1]                      high methylation probability threshold. default:0.8\n"
 "   --meth-low=[0~1]                       low methylation probability threshold. default:0.2\n\n"
 
-"AMBER/COBALT/PURPLE purity arguments (all optional; PURPLE runs only when both the AMBER and COBALT options are given):\n"
+"PURPLE tumor purity arguments (PURPLE runs by default with the GRCh38 HMF resource files bundled in resources/):\n"
+"   --disable-purple                       use the built-in tumor purity estimate instead of PURPLE.\n"
+"   --hmf-resource-dir=DIR                 directory of the HMF resource files. default: resources/ next to the longphase-to binary\n"
+"                                          the AMBER/COBALT file options below override single files; giving any of them\n"
+"                                          replaces the bundled set, so all required AMBER and COBALT files must then be given.\n"
 "   --amber-loci=NAME                      AmberGermlineSites.38.tsv.gz. enables the AMBER consumer on the shared BAM scan.\n"
 "   --amber-excluded-bed=NAME              tumorOnlyExcludedSnp.38.bed. required together with --amber-loci.\n"
 "   --amber-output-dir=DIR                 write <sample>.amber.baf.tsv.gz, .amber.qc and .amber.baf.pcf into DIR.\n"
@@ -111,6 +116,7 @@ enum { OPT_HELP = 1 , DOT_FILE, SV_FILE, MOD_FILE, IS_ONT, IS_PB, PHASE_INDEL, V
        COBALT_OUTPUT_DIR, COBALT_SAMPLE, COBALT_MIN_MAP_QUALITY,
        DISABLE_PURPLE_LOH_FILL, PURPLE_CPDUMP_DIR, DISABLE_PURPLE_PHASED_BAF, DISABLE_PURPLE_EXCLUDE_ALLOSOMES,
        DISABLE_PURPLE_LOH_TDF_WINDOW, DISABLE_PURPLE_SCALE_CORRECTION,
+       DISABLE_PURPLE = 124, HMF_RESOURCE_DIR = 125,
        PURPLE_LOH_FILL_MIN_COVERAGE = 126};  // '~': the next enum value would be '1' (49), a short option; getopt_long's result is stored in a char, so it must stay <= 127
 
 static const struct option longopts[] = {
@@ -179,6 +185,8 @@ static const struct option longopts[] = {
     { "disable-purple-exclude-allosomes", no_argument, NULL, DISABLE_PURPLE_EXCLUDE_ALLOSOMES },
     { "disable-purple-loh-tdf-window", no_argument, NULL, DISABLE_PURPLE_LOH_TDF_WINDOW },
     { "disable-purple-scale-correction", no_argument, NULL, DISABLE_PURPLE_SCALE_CORRECTION },
+    { "disable-purple",       no_argument,        NULL, DISABLE_PURPLE },
+    { "hmf-resource-dir",     required_argument,  NULL, HMF_RESOURCE_DIR },
     { NULL, 0, NULL, 0 }
 };
 
@@ -325,12 +333,29 @@ namespace opt
     static bool purpleExcludeAllosomes=true;
     static bool purpleLohTdfWindow=true;
     static bool purpleScaleCorrection=true;
+    static bool disablePurple=false;
+    static std::string hmfResourceDir="";
 
     static bool outputLOH = false;
     static bool outputSGE = false;
     static bool outputLGE = false;
     static bool outputGE = false;
     static double purity = -1.0; // user-provided purity; negative means unset
+}
+
+// 執行檔所在目錄下的 resources/（release 壓縮檔與 repo 根目錄的配置相同）。
+// 取不到執行檔路徑時退回目前目錄下的 resources/。
+static std::string defaultHmfResourceDir()
+{
+    char path[4096];
+    const ssize_t length = readlink("/proc/self/exe", path, sizeof(path) - 1);
+    if(length <= 0){
+        return "resources";
+    }
+    path[length] = '\0';
+    std::string exe(path);
+    const std::size_t slash = exe.find_last_of('/');
+    return (slash == std::string::npos ? std::string(".") : exe.substr(0, slash)) + "/resources";
 }
 
 void PhasingOptions(int argc, char** argv)
@@ -452,6 +477,8 @@ void PhasingOptions(int argc, char** argv)
         case DISABLE_PURPLE_EXCLUDE_ALLOSOMES: opt::purpleExcludeAllosomes=false; break;
         case DISABLE_PURPLE_LOH_TDF_WINDOW: opt::purpleLohTdfWindow=false; break;
         case DISABLE_PURPLE_SCALE_CORRECTION: opt::purpleScaleCorrection=false; break;
+        case DISABLE_PURPLE: opt::disablePurple=true; break;
+        case HMF_RESOURCE_DIR: arg >> opt::hmfResourceDir; break;
         case COBALT_OUTPUT_DIR: arg >> opt::cobaltOutputDir; break;
         case COBALT_SAMPLE: arg >> opt::cobaltSample; break;
         case COBALT_MIN_MAP_QUALITY: arg >> opt::cobaltMinMapQuality; break;
@@ -505,6 +532,42 @@ void PhasingOptions(int argc, char** argv)
         die = true;
     }
 
+    // ---- 內建 HMF 參考檔 ----
+    // 預設以 PURPLE 估 purity，只需要使用者原本就給的 -s／-b／-r。使用者沒有自行指定任何
+    // AMBER／COBALT 檔案時，從 --hmf-resource-dir（預設為執行檔旁的 resources/）補上全套；
+    // 自行指定了任何一個，就完全照使用者給的（下方的「全給或全不給」檢查照舊）。
+    // 預設目錄缺檔時只警告並改用內建估計；明確給了 --hmf-resource-dir 卻缺檔則是輸入錯誤。
+    if(!opt::disablePurple && opt::amberLoci.empty() && opt::amberExcludedBed.empty()
+       && opt::cobaltGcProfile.empty() && opt::cobaltExcludedRegions.empty()){
+        const bool explicitDir = !opt::hmfResourceDir.empty();
+        const std::string dir = explicitDir ? opt::hmfResourceDir : defaultHmfResourceDir();
+        const std::string amberLoci = dir + "/AmberGermlineSites.38.tsv.gz";
+        const std::string amberExcludedBed = dir + "/tumorOnlyExcludedSnp.38.bed";
+        const std::string cobaltGcProfile = dir + "/GC_profile.1000bp.38.cnp.gz";
+        const std::string cobaltExcludedRegions = dir + "/excluded_regions.38.tsv";
+        const std::string cobaltDiploidBed = dir + "/DiploidRegions.38.bed.gz";
+        std::vector<std::string> missing;
+        for(const std::string &path : {amberLoci, amberExcludedBed, cobaltGcProfile, cobaltExcludedRegions, cobaltDiploidBed}){
+            std::ifstream openFile(path.c_str());
+            if(!openFile.is_open()){ missing.push_back(path); }
+        }
+        if(missing.empty()){
+            opt::amberLoci = amberLoci;
+            opt::amberExcludedBed = amberExcludedBed;
+            opt::cobaltGcProfile = cobaltGcProfile;
+            opt::cobaltExcludedRegions = cobaltExcludedRegions;
+            opt::cobaltDiploidBed = cobaltDiploidBed;
+        }else if(explicitDir){
+            for(const std::string &path : missing){
+                std::cerr << SUBPROGRAM << ": HMF resource file " << path << " not found.\n";
+            }
+            die = true;
+        }else{
+            std::cerr << SUBPROGRAM << ": warning: HMF resource file " << missing.front()
+                      << " not found; using the built-in tumor purity estimate instead of PURPLE.\n";
+        }
+    }
+
     // ---- AMBER 整合的參數檢查 ----
     // 兩個必填旗標「全給」或「全不給」，不接受半套：半套會讓 AMBER 靜默不啟用，
     // 而使用者以為啟用了，結果卻與預期不同。
@@ -514,8 +577,8 @@ void PhasingOptions(int argc, char** argv)
         die = true;
     }
 
-    // AMBER 與 COBALT 都給時才跑 PURPLE，由 PURPLE 決定 purity；都不給時維持 v1.1.3 的行為
-    // （沒有 --purity 就用 PurityCalculator 自動估），既有的指令不需要多給任何檔案。
+    // AMBER 與 COBALT 都啟用且沒有 --disable-purple 時才跑 PURPLE，由 PURPLE 決定 purity；
+    // 否則（沒有 --purity 時）用 longphase-to 內建的 PurityCalculator。
     // --ensembl_data_dir 選填：只用於 QC 的 deleted-gene 計數，不影響 purity／ploidy。
     if(!opt::purpleEnsemblDataDir.empty()){
         std::ifstream openDir((opt::purpleEnsemblDataDir + "/ensembl_gene_data.csv").c_str());
@@ -533,15 +596,6 @@ void PhasingOptions(int argc, char** argv)
                 std::cerr << "File " << path << " not exist.\n\n";
                 die = true;
             }
-        }
-
-        // AMBER 消費同一次共用走訪，而走訪是逐 BAM 進行的。多個 BAM 時每條 read
-        // 會被 AMBER 看到不只一次，per-locus 計數必然錯。此處直接擋掉，不猜使用者的意圖。
-        if(opt::bamFile.size() != 1){
-            std::cerr << SUBPROGRAM
-                      << ": --amber-loci requires exactly one -b BAM input (got "
-                      << opt::bamFile.size() << ").\n";
-            die = true;
         }
 
         if(opt::amberOutputDir.empty() != opt::amberSample.empty()){
@@ -569,15 +623,6 @@ void PhasingOptions(int argc, char** argv)
             }
         }
 
-        // 與 AMBER 同一個理由：COBALT 消費同一次共用走訪，多個 BAM 時每條 read
-        // 會被累加不只一次，window 計數必然錯。
-        if(opt::bamFile.size() != 1){
-            std::cerr << SUBPROGRAM
-                      << ": --cobalt-gc-profile requires exactly one -b BAM input (got "
-                      << opt::bamFile.size() << ").\n";
-            die = true;
-        }
-
         if(opt::cobaltOutputDir.empty() != opt::cobaltSample.empty()){
             std::cerr << SUBPROGRAM
                       << ": --cobalt-output-dir and --cobalt-sample must be given together.\n";
@@ -585,13 +630,13 @@ void PhasingOptions(int argc, char** argv)
         }
     }
 
-    // PURPLE 只在 AMBER 與 COBALT 都啟用時執行；只給 PURPLE 的選項時提醒使用者它們不會生效。
-    if((opt::amberLoci.empty() || opt::cobaltGcProfile.empty())
+    // PURPLE 只在 AMBER 與 COBALT 都啟用且沒有 --disable-purple 時執行；否則提醒 PURPLE 的選項不會生效。
+    if((opt::disablePurple || opt::amberLoci.empty() || opt::cobaltGcProfile.empty())
        && (!opt::purpleOutputDir.empty() || !opt::purpleSample.empty() || !opt::purpleEnsemblDataDir.empty()
            || !opt::purpleCpDumpDir.empty())){
         std::cerr << SUBPROGRAM
-                  << ": warning: the PURPLE options are ignored because PURPLE runs only when both"
-                  << " --amber-loci and --cobalt-gc-profile are given.\n";
+                  << ": warning: the PURPLE options are ignored because PURPLE does not run"
+                  << " (--disable-purple, or the AMBER/COBALT resource files are not available).\n";
     }
 
     if(opt::bamFile.size() > 1 && opt::enableMethylXgb){
@@ -837,6 +882,7 @@ int PhasingMain(int argc, char** argv, std::string in_version)
     ecParams.purpleExcludeAllosomes = opt::purpleExcludeAllosomes;
     ecParams.purpleLohTdfWindow = opt::purpleLohTdfWindow;
     ecParams.purpleScaleCorrection = opt::purpleScaleCorrection;
+    ecParams.purpleDisabled = opt::disablePurple;
     ecParams.cobaltMinMapQuality = opt::cobaltMinMapQuality;
 
     PhasingProcess processor(ecParams);

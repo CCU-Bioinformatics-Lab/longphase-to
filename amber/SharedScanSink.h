@@ -36,6 +36,10 @@ public:
     // 此 contig 上最大的 task.end。共用走訪的右界取 max(lastSNPpos, 這個值) 即足夠。
     int maxTaskEnd() const;
 
+    // 多個 -b BAM 時，每個 BAM 各自依座標遞增送入；換下一個 BAM 前呼叫，讓單調前進的
+    // 起點回到第一個 task。所有 BAM 的 read 合併計數，與 longphase-to 合併各 BAM 的 read 相同。
+    void restartInput() { mFirstCandidate = 0; }
+
 private:
     RegionTask *mBegin;
     RegionTask *mEnd;

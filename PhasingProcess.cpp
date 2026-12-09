@@ -15,6 +15,44 @@
 #include "common/CpDump.h"
 #include "common/HumanChromosome.h"
 
+#include <cmath>
+#include <htslib/faidx.h>
+
+// 內建 HMF 參考檔是 GRCh38。GC profile 每條 1–22 號染色體的 contig 名稱必須出現在 -r 的參考序列，
+// 而且最後一個 1 kb window 的起點必須等於 floor((contig 長度 − 1) / 1000) × 1000。
+// 不符合時回傳原因（PURPLE 改用內建估計）；符合時回傳空字串。
+static std::string referenceMismatch(const cobalt::GcProfileData &gcData, const std::string &fastaFile)
+{
+    faidx_t *fai = fai_load(fastaFile.c_str());
+    if(fai == nullptr){
+        return "cannot read the index of " + fastaFile;
+    }
+    std::string reason;
+    for(const std::vector<cobalt::GcProfile> &windows : gcData.byChromosome){
+        if(windows.empty()){
+            continue;
+        }
+        const std::string &name = windows.front().chromosome;
+        const std::string shortName = lp::stripChrPrefix(name);
+        if(shortName == "X" || shortName == "Y"){
+            continue;
+        }
+        if(!faidx_has_seq(fai, name.c_str())){
+            reason = "the reference has no contig named " + name + " (the HMF resource files are GRCh38)";
+            break;
+        }
+        const long long length = faidx_seq_len(fai, name.c_str());
+        const long long lastWindowStart = windows.back().start - 1;
+        if(length <= 0 || (length - 1) / 1000 * 1000 != lastWindowStart){
+            reason = "the length of " + name + " in the reference (" + std::to_string(length)
+                     + ") does not match the GRCh38 HMF resource files";
+            break;
+        }
+    }
+    fai_destroy(fai);
+    return reason;
+}
+
 PhasingProcess::PhasingProcess(PhasingParameters params)
 {
     std::cerr<< "LongPhase-TO Ver " << params.version << "\n";
@@ -137,7 +175,10 @@ PhasingProcess::PhasingProcess(PhasingParameters params)
     std::vector<amber::ContigSink *> amberSinks(chrName.size(), nullptr);
     std::vector<std::string> scanContigs = chrName;
 
-    if(params.amberEnabled()){
+    // AMBER／COBALT 的 prescan 失敗或參考序列不是 GRCh38 時，在共用走訪前就停用兩者（見下方），
+    // purity 改用內建估計；longphase-to 自身的走訪與 --disable-purple 相同。
+    std::string acpFailure;
+    if(params.amberEnabled()) try {
         amberCfg.lociPath = params.amberLoci;
         amberCfg.bedPath = params.amberExcludedBed;
         amberCfg.tumorBam = params.bamFile.front();
@@ -183,6 +224,8 @@ PhasingProcess::PhasingProcess(PhasingParameters params)
                     amberPrescan.tasks.data() + entry.second.second,
                     amberCfg.minMappingQuality, amberCfg.minBaseQuality);
         }
+    } catch(const std::exception &e) {
+        acpFailure = std::string("AMBER prescan failed: ") + e.what();
     }
 
     // ---- COBALT prescan ----
@@ -197,7 +240,7 @@ PhasingProcess::PhasingProcess(PhasingParameters params)
     std::vector<cobalt::DepthSink *> cobaltSinks;
     std::map<std::string, int> cobaltContigLength;
 
-    if(params.cobaltEnabled()){
+    if(params.cobaltEnabled() && acpFailure.empty()) try {
         cobaltCfg.bamPath = params.bamFile.front();
         cobaltCfg.gcProfile = params.cobaltGcProfile;
         cobaltCfg.diploidBed = params.cobaltDiploidBed;
@@ -233,6 +276,27 @@ PhasingProcess::PhasingProcess(PhasingParameters params)
         for(const cobalt::ChromosomeSpec &c : cobaltPrescan.chromosomes){
             cobaltAccumulator->addChromosome(c.name, c.length);
         }
+    } catch(const std::exception &e) {
+        acpFailure = std::string("COBALT prescan failed: ") + e.what();
+    }
+
+    if(acpFailure.empty() && params.purpleEnabled()){
+        acpFailure = referenceMismatch(cobaltPrescan.gcData, params.fastaFile);
+    }
+    if(!acpFailure.empty()){
+        std::cerr << "\nwarning: " << acpFailure << ";\n"
+                  << "         skipping AMBER/COBALT/PURPLE and using the built-in tumor purity estimate.\n";
+        for(amber::ContigSink *sink : amberSinks){
+            delete sink;
+        }
+        amberSinks.assign(chrName.size(), nullptr);
+        scanContigs = chrName;
+        cobaltAccumulator.reset();
+        cobaltContigLength.clear();
+        params.amberLoci.clear();
+        params.amberExcludedBed.clear();
+        params.cobaltGcProfile.clear();
+        params.cobaltExcludedRegions.clear();
     }
 
     // scanContigs 可能因 COBALT 而變長，amberSinks 的索引必須重新對齊
@@ -281,8 +345,12 @@ PhasingProcess::PhasingProcess(PhasingParameters params)
             // BamParser 在此建不出來（建構子對空 variant map 直接 exit(1)），
             // 故走另一個進入點。
             if( (amberSink != nullptr || cobaltSink != nullptr) && scanRightEdge > 0 ){
-                consumerOnlyContigScan(params.bamFile.front(), contigName, scanRightEdge,
-                        threadPool, params, amberSink, cobaltSink);
+                // 與 direct_detect_alleles 相同，所有 -b BAM 的 read 都送入
+                for(const std::string &bamFile : params.bamFile){
+                    if(amberSink != nullptr){ amberSink->restartInput(); }
+                    consumerOnlyContigScan(bamFile, contigName, scanRightEdge,
+                            threadPool, params, amberSink, cobaltSink);
+                }
             }
             continue;
         }
@@ -339,7 +407,18 @@ PhasingProcess::PhasingProcess(PhasingParameters params)
     // ---- AMBER postscan ----
     //
     // CP-A3 → CP-A9 與三個 stage 輸出。呼叫的是 amber_port 用的同一組函式。
-    if(params.amberEnabled()){
+    // PURPLE 這條路之後任何一步失敗（例如 BAF／depth 點數太少，分段丟例外）都不中斷：
+    // 印警告並改用內建的 PurityCalculator，與 --disable-purple 相同。
+    bool purpleOk = params.purpleEnabled();
+    auto purpleFailed = [&](const char *stage, const std::exception &e){
+        std::cerr << "\nwarning: " << stage << " failed: " << e.what() << "\n";
+        if(purpleOk){
+            std::cerr << "         using the built-in tumor purity estimate instead of PURPLE.\n";
+        }
+        purpleOk = false;
+    };
+
+    if(params.amberEnabled()) try {
         std::cerr << std::endl;
 
         // 每條染色體一個 sink，各自持有自己的計數。兩個計數器都是整數加總，
@@ -370,6 +449,8 @@ PhasingProcess::PhasingProcess(PhasingParameters params)
         std::cerr<< "AMBER postscan ... ";
         amberResult = amber::postscan(amberCfg, amberPrescan.evidence, amberStats);
         std::cerr<< difftime(time(NULL), begin) << "s\n";
+    } catch(const std::exception &e) {
+        purpleFailed("AMBER postscan", e);
     }
 
     // ---- COBALT postscan ----
@@ -378,7 +459,7 @@ PhasingProcess::PhasingProcess(PhasingParameters params)
     // depths 由 accumulator 依 prescan 的 chromosomes 順序取出——**該順序取自
     // BAM header @SQ，與共用走訪的 contig 順序無關**，
     // 因此 scanContigs 的排法不影響 COBALT 的任何輸出。
-    if(params.cobaltEnabled()){
+    if(params.cobaltEnabled()) try {
         std::cerr << std::endl;
 
         for(cobalt::DepthSink *sink : cobaltSinks){
@@ -398,6 +479,8 @@ PhasingProcess::PhasingProcess(PhasingParameters params)
         std::cerr<< "COBALT postscan ... ";
         cobaltResult = cobalt::postscan(cobaltCfg, cobaltPrescan, depths);
         std::cerr<< difftime(time(NULL), begin) << "s\n";
+    } catch(const std::exception &e) {
+        purpleFailed("COBALT postscan", e);
     }
 
     // ---- PURPLE（記憶體接手）----
@@ -416,8 +499,8 @@ PhasingProcess::PhasingProcess(PhasingParameters params)
     purple::InputData purpleInputs;
     purple::ChromosomeLengths purpleLengths;
     purple::LohFillInput purpleLohFill;
-    // AMBER 或 COBALT 任一未啟用就不跑 PURPLE，purity 走 v1.1.3 的 PurityCalculator（見下方）。
-    if(params.purpleEnabled()){
+    // PURPLE 未啟用或前面失敗時不跑，purity 走內建的 PurityCalculator（見下方）。
+    if(purpleOk) try {
         for(const cobalt::ChromosomeSpec &c : cobaltPrescan.chromosomes){
             purpleLengths[c.name] = c.length;
         }
@@ -450,10 +533,12 @@ PhasingProcess::PhasingProcess(PhasingParameters params)
             purpleLohFill.panelPositions = purple::loadPanelPositions(params.amberLoci);
             purpleLohFill.minCoverage = params.purpleLohFillMinCoverage;
         }
+    } catch(const std::exception &e) {
+        purpleFailed("PURPLE input preparation", e);
     }
 
     double purity = params.purity;
-    if(params.purpleEnabled()){
+    if(purpleOk) try {
         // ---- PURPLE → purity ----
         // phased 段 BAF 取第一輪 phasing 的結果：先複製一份再 export（exportPhasingResult 只改寫傳入的
         // PosPhasingResult，不動 graph），沒有第二輪時這份副本與最終 export 相同。取 VCF 會寫成
@@ -495,11 +580,17 @@ PhasingProcess::PhasingProcess(PhasingParameters params)
         const double purpleTdf = purplePurity * purplePloidy / (purplePurity * purplePloidy + 2 * (1 - purplePurity));
         std::cerr << "PURPLE purity " << purplePurity << ", ploidy " << purplePloidy
                   << ", tumor DNA fraction " << purpleTdf << "\n";
+        if (!std::isfinite(purpleTdf) || purpleTdf <= 0.0 || purpleTdf > 1.0) {
+            throw std::runtime_error("tumor DNA fraction " + std::to_string(purpleTdf) + " is outside (0, 1]");
+        }
         if (purity < 0.0) {
             purity = purpleTdf;
         }
-    } else if (purity < 0.0) {
-        // v1.1.3 的自動估計：沒有給 AMBER／COBALT 參數的指令，輸出與 v1.1.3 相同。
+    } catch(const std::exception &e) {
+        purpleFailed("PURPLE", e);
+    }
+    if (!purpleOk && purity < 0.0) {
+        // 內建估計（--disable-purple，或 PURPLE 無法執行時）：與 v1.1.3 相同的 PurityCalculator。
         std::map<std::string, std::map<double, int>> mergedPloidyRatioMap;
         for (const auto& chrInfo : chrInfoMap) {
             mergedPloidyRatioMap[chrInfo.first] = chrInfo.second.ploidyRatioMap;

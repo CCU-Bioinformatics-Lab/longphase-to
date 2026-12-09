@@ -55,8 +55,9 @@ struct PhasingParameters
     double purity = -1.0;
 
     // ---- AMBER/COBALT 整合 ----
-    // 四個旗標皆選填。**全部未給定 → 完全不啟用**，LongPhase-TO 的行為與整合前一致。
-    // 給了一部分而缺另一部分即報錯，不默默半啟用。
+    // 使用者沒有指定任何 AMBER／COBALT 檔案時，Phasing.cpp 從 resources/（或 --hmf-resource-dir）
+    // 補上全套，PURPLE 預設執行；找不到參考檔時四者皆空 → 不啟用，purity 用內建估計。
+    // 使用者自行指定時給了一部分而缺另一部分即報錯，不默默半啟用。
     std::string amberLoci = "";
     std::string amberExcludedBed = "";
     std::string amberOutputDir = "";
@@ -104,11 +105,14 @@ struct PhasingParameters
     // 預設開啟；--disable-purple-scale-correction 關閉。
     bool purpleScaleCorrection = true;
 
+    // --disable-purple：purity 改用內建的 PurityCalculator。
+    bool purpleDisabled = false;
+
     bool amberEnabled() const { return !amberLoci.empty(); }
     bool cobaltEnabled() const { return !cobaltGcProfile.empty(); }
     // PURPLE 需要 AMBER 與 COBALT 兩邊的結果，缺一不可。Ensembl cache 選填（只用於 QC 計數）。
     bool purpleEnabled() const {
-        return amberEnabled() && cobaltEnabled();
+        return !purpleDisabled && amberEnabled() && cobaltEnabled();
     }
 };
 

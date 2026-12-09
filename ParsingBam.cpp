@@ -1278,6 +1278,10 @@ void BamParser::direct_detect_alleles(int lastSNPPos, int scanRightEdge, htsThre
         firstVariantIter = tmpFirstVariantIter;
         firstSVIter = tmpFirstSVIter;
         firstModIter = tmpFirstModIter;
+        // 每個 BAM 各自從 contig 起點送入（見 amber::ContigSink::restartInput）
+        if (amberSink != nullptr) {
+            amberSink->restartInput();
+        }
 
         // open bam file
         samFile *fp_in = hts_open(bamFile.c_str(),"r"); 
