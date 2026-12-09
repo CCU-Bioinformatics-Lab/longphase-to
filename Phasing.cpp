@@ -585,6 +585,15 @@ void PhasingOptions(int argc, char** argv)
         }
     }
 
+    // PURPLE 只在 AMBER 與 COBALT 都啟用時執行；只給 PURPLE 的選項時提醒使用者它們不會生效。
+    if((opt::amberLoci.empty() || opt::cobaltGcProfile.empty())
+       && (!opt::purpleOutputDir.empty() || !opt::purpleSample.empty() || !opt::purpleEnsemblDataDir.empty()
+           || !opt::purpleCpDumpDir.empty())){
+        std::cerr << SUBPROGRAM
+                  << ": warning: the PURPLE options are ignored because PURPLE runs only when both"
+                  << " --amber-loci and --cobalt-gc-profile are given.\n";
+    }
+
     if(opt::bamFile.size() > 1 && opt::enableMethylXgb){
         std::cerr << SUBPROGRAM
                   << ": --methyl-xgb requires exactly one tumor or tumor-mixture BAM. "
