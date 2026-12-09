@@ -411,7 +411,18 @@ PhasingProcess::PhasingProcess(PhasingParameters params)
     // 印警告並改用內建的 PurityCalculator，與 --disable-purple 相同。
     bool purpleOk = params.purpleEnabled();
     auto purpleFailed = [&](const char *stage, const std::exception &e){
-        std::cerr << "\nwarning: " << stage << " failed: " << e.what() << "\n";
+        const std::string what = e.what();
+        // AMBER／COBALT 分段在點數少於 100000 時丟這個例外（未實作的 uniform penalty 分支），
+        // 對使用者而言是「資料太稀疏」：覆蓋度不足或只有部分區域（panel、targeted）。
+        const std::size_t sparse = what.find("uniform penalty branch is not implemented");
+        if(sparse != std::string::npos){
+            const std::size_t count = what.find("totalCount=");
+            std::cerr << "\nwarning: " << stage << " failed: too few data points to segment"
+                      << (count == std::string::npos ? std::string() : " (" + what.substr(count) + ", at least 100000 needed)")
+                      << ";\n         the coverage may be too low or limited to part of the genome.\n";
+        }else{
+            std::cerr << "\nwarning: " << stage << " failed: " << what << "\n";
+        }
         if(purpleOk){
             std::cerr << "         using the built-in tumor purity estimate instead of PURPLE.\n";
         }
