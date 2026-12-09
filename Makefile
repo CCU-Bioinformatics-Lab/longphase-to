@@ -66,7 +66,8 @@ PURPLE_OBJ = $(OBJDIR)/purple/PurplePipeline.o $(OBJDIR)/purple/PurpleInput.o \
 # 自身的浮點行為，讓不啟用 ACP 時的輸出與整合前不同。
 AMBER_CXXFLAGS = -ffp-contract=off
 DEPDIR = build/deps
-DEPS = $(OBJ:%.o=$(DEPDIR)/%.d)
+# build/obj/<dir>/X.o 的依賴檔寫在 build/deps/<dir>/X.d（見下方各規則的 -MF），頂層的 X.o 寫在 build/deps/X.d。
+DEPS = $(addprefix $(DEPDIR)/,$(patsubst $(OBJDIR)/%,%,$(OBJ:.o=.d)))
 
 PROGRAMS = longphase-to
 
