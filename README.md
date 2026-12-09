@@ -62,14 +62,14 @@ LongPhase-TO Overview:
 - [Contact](#contact)
 
 ## Installation
-You are recommended to download a [linux 64bit binary release](https://github.com/CCU-Bioinformatics-Lab/longphase-to/releases/download/v1.1.3/longphase-to_linux-x64.tar.xz) without compilation. 
+You are recommended to download a [linux 64bit binary release](https://github.com/CCU-Bioinformatics-Lab/longphase-to/releases/download/v1.2.0/longphase-to_linux-x64.tar.xz) without compilation. 
 
 ```bash
-wget https://github.com/CCU-Bioinformatics-Lab/longphase-to/releases/download/v1.1.3/longphase-to_linux-x64.tar.xz
+wget https://github.com/CCU-Bioinformatics-Lab/longphase-to/releases/download/v1.2.0/longphase-to_linux-x64.tar.xz
 tar -xJf longphase-to_linux-x64.tar.xz
 ```
 
-An executable file, longphase-to_linux-x64, can be executed directly. If you need to compile a local version, you can clone and compile using the following commands, and make sure that the environment has zlib installed.
+The archive contains the executable `longphase-to_linux-x64` and a `resources/` directory with the GRCh38 resource files used for tumor purity estimation. Keep `resources/` in the same directory as the executable, which can then be executed directly. If you need to compile a local version, you can clone and compile using the following commands, and make sure that the environment has zlib installed.
 
 ```bash
 git clone https://github.com/CCU-Bioinformatics-Lab/longphase-to.git
@@ -78,6 +78,8 @@ autoreconf -i
 ./configure
 make -j 4
 ```
+
+The compiled `longphase-to` reads the resource files from the repository's `resources/` directory next to it.
 
 If you require setting up a virtual environment, we also provide a [Dockerfile](./Dockerfile).
 ```bash
@@ -90,6 +92,8 @@ docker build -t longphase-to:latest .
 For SNP-only phasing, the input of LongPhase-TO consists of SNPs in VCF (e.g., SNP.vcf), an indexed reference in Fasta (e.g., reference.fasta, reference.fasta.fai), and one (or multiple) indexed read-to-reference alignment in BAM (e.g., alignment1.bam, alignment1.bai, alignment2.bam, ...) (see [Input Preparation](#input-preparation)). For information on using PoN files, refer to [Panels of normals (PoNs) file](#panels-of-normals-pons-file). An example of SNP phasing usage is shown below.
 
 This version of LongPhase-TO supports ONT data only. Please use ONT long-read sequencing data as input.
+
+Tumor purity is estimated by default with built-in ports of AMBER, COBALT and PURPLE, using the bundled GRCh38 resource files; no extra input is needed. Use `--purity` to set the purity directly (PURPLE is then skipped), or `--disable-purple` to use LongPhase-TO's built-in estimate. If PURPLE cannot run (for example a non-GRCh38 reference or very sparse data), LongPhase-TO prints a warning and uses the built-in estimate. See [Tumor purity estimation](./docs/phase.md#tumor-purity-estimation-purple).
 
 MethylXGB is an optional methylation-based filter for refining somatic variant calls.
 

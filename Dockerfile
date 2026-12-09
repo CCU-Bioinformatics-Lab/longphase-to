@@ -16,12 +16,14 @@ RUN autoreconf -i && \
     ./configure --prefix=/usr/local && \
     make -j"$(nproc)" && \
     mv ./longphase-to /usr/local/bin/longphase-to && \
-    strip --strip-unneeded /usr/local/bin/longphase-to || true
+    mkdir -p /usr/local/share/longphase-to && \
+    cp -r ./resources /usr/local/share/longphase-to/resources && \
+    (strip --strip-unneeded /usr/local/bin/longphase-to || true)
 
 # ========= Runtime stage =========
 FROM ubuntu:20.04 AS runtime
 ARG DEBIAN_FRONTEND=noninteractive
-ARG VERSION=v1.1.3
+ARG VERSION=v1.2.0
 # install runtime dependencies
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
