@@ -51,14 +51,16 @@ BestFit runFromInputs(const PipelineConfig &cfg, const InputData &inputs,
     // aneuploid 判斷（selectTumorOnlyBestFit）仍用原 observed：它的 0.57 門檻是針對折疊後的 BAF 定的。
     std::vector<ObservedRegion> observedPhased;
     std::vector<char> halfAmbiguous;
+    std::vector<char> gridHalfAmbiguous;
     std::vector<ObservedRegion *> targets;
     PhasedBafResult phasedResult;
     if(phased != nullptr){
         observedPhased = observed;
         halfAmbiguous.assign(observed.size(), 0);
+        std::vector<size_t> targetIndex;
         for(const ObservedRegion *region : fittingRegions){
             const size_t index = static_cast<size_t>(region - observed.data());
-            halfAmbiguous[index] = 1;
+            targetIndex.push_back(index);
             targets.push_back(&observedPhased[index]);
         }
         std::set<std::pair<std::string, int>> filledKeys;
@@ -68,8 +70,12 @@ BestFit runFromInputs(const PipelineConfig &cfg, const InputData &inputs,
         std::cerr << "PURPLE phased BAF: kappa " << phasedResult.kappa << ", switch " << phasedResult.switchProbability
                   << ", " << phasedResult.regionsUpdated << " of " << targets.size() << " fitting regions updated\n";
         fittingRegions.assign(targets.begin(), targets.end());
+        // 只有改成 phased 值的段以 0.5 為平衡段期望值；沒有小格或 LOH 補回的段仍是逐位點折疊的中位數。
+        for(size_t i = 0; i < targetIndex.size(); ++i){ halfAmbiguous[targetIndex[i]] = phasedResult.updated[i]; }
+        gridHalfAmbiguous = phasedResult.updated;
     }
-    const auto fits = fitPurityGrid(fittingRegions, inputs.averageTumorDepth, cfg.threads, phased != nullptr ? 0.5 : -1);
+    const auto fits = fitPurityGrid(fittingRegions, inputs.averageTumorDepth, cfg.threads,
+                                    phased != nullptr ? &gridHalfAmbiguous : nullptr);
     dumpPurityGrid(fits);
     // LOH 段的 tumor DNA fraction 限制候選（PurpleLohTdf.h）。purity.range.tsv 仍寫完整格點；
     // 選解（含 NO_TUMOR 判斷與 purity.tsv 的分數範圍欄）只看範圍內的候選。

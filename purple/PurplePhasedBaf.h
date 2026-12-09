@@ -48,6 +48,9 @@ struct PhasedBafResult
     std::vector<double> phasedBaf;
     std::vector<int> cellCount;
     std::vector<char> lohFilled;
+    // 與 regions 同序：observedBaf 是否改成 HMM 的 phased 值（有小格且非 LOH 補回段）。
+    // 只有這些段在 haplotype 層級折疊一次，平衡段的期望值才是 0.5（PurpleFitting.h）。
+    std::vector<char> updated;
 };
 
 // regions：要更新的擬合段（呼叫端的副本，observedBaf 會被改寫）。

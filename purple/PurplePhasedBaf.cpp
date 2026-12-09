@@ -156,8 +156,10 @@ PhasedBafResult applyPhasedBaf(std::vector<ObservedRegion *> &regions, const std
             const auto ll = segmentLogLik(cells[i], grid, result.kappa, result.switchProbability);
             regions[i]->observedBaf = grid[std::max_element(ll.begin(), ll.end()) - ll.begin()];
             ++result.regionsUpdated;
+            result.updated.push_back(1);
         }else{
             result.cellCount.back() = 0;
+            result.updated.push_back(0);
         }
         result.phasedBaf.push_back(regions[i]->observedBaf);
     }

@@ -120,10 +120,13 @@ double impliedBaf(double copyNumber, double observed, double purity, double norm
 }
 
 FittedPurity fitOne(double purity, double targetPloidy, double averageRatio, int totalBaf,
-                    const std::vector<const ObservedRegion *> &regions, double ambiguous){
+                    const std::vector<const ObservedRegion *> &regions, double expectedAmbiguous,
+                    const std::vector<char> *halfAmbiguous){
     const double normFactor = 2 * averageRatio / (2 - 2 * purity + targetPloidy * purity);
     double events = 0, deviations = 0, diploid = 0, averagePloidy = 0;
-    for(const ObservedRegion *region : regions){
+    for(std::size_t index = 0; index < regions.size(); ++index){
+        const ObservedRegion *region = regions[index];
+        const double ambiguous = halfAmbiguous != nullptr && (*halfAmbiguous)[index] ? 0.5 : expectedAmbiguous;
         const double copyNumber = adjustedCopyNumber(region->observedTumorRatio, 1, purity, normFactor);
         const double baf = impliedBaf(copyNumber, region->observedBaf, purity, normFactor, ambiguous);
         const double major = baf * copyNumber, minor = copyNumber - major;
@@ -164,12 +167,12 @@ std::vector<const ObservedRegion *> selectFittingRegions(const std::vector<Obser
 }
 
 std::vector<FittedPurity> fitPurityGrid(const std::vector<const ObservedRegion *> &regions, int averageTumorDepth, int threads,
-        double ambiguousOverride){
+        const std::vector<char> *halfAmbiguous){
     int totalBaf = 0;
     double weightedRatio = 0;
     for(const auto *region : regions){ totalBaf += region->bafCount; weightedRatio += region->bafCount * region->observedTumorRatio; }
     const double averageRatio = weightedRatio / totalBaf;
-    const double ambiguous = ambiguousOverride >= 0 ? ambiguousOverride : expectedBaf(averageTumorDepth);
+    const double ambiguous = expectedBaf(averageTumorDepth);
     std::vector<double> purities;
     for(double purity = 0.08; purity <= 1.0; purity = round2(purity + 0.01)){ purities.push_back(purity); }
     const auto ploidyValues = ploidies();
@@ -184,7 +187,7 @@ std::vector<FittedPurity> fitPurityGrid(const std::vector<const ObservedRegion *
                 if(index >= purities.size()){ break; }
                 auto &fits = byPurity[index];
                 fits.reserve(ploidyValues.size());
-                for(double ploidy : ploidyValues){ fits.push_back(fitOne(purities[index], ploidy, averageRatio, totalBaf, regions, ambiguous)); }
+                for(double ploidy : ploidyValues){ fits.push_back(fitOne(purities[index], ploidy, averageRatio, totalBaf, regions, ambiguous, halfAmbiguous)); }
             }
         });
     }
