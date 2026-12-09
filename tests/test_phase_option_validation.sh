@@ -82,6 +82,11 @@ check accepted "HMF resource file" absent --disable-purple --hmf-resource-dir="$
 check rejected "HMF resource file" present --hmf-resource-dir="$work"
 check rejected "--amber-loci and --amber-excluded-bed must be given together" present --amber-loci=in.vcf
 
+# --purity skips PURPLE unless --purple-output-dir asks for its output files.
+check accepted "AMBER prescan" present
+check accepted "AMBER prescan" absent --purity=0.5
+check accepted "AMBER prescan" present --purity=0.5 --purple-output-dir=op
+
 if [ "$fail" -ne 0 ]; then
     exit 1
 fi

@@ -93,7 +93,7 @@ For SNP-only phasing, the input of LongPhase-TO consists of SNPs in VCF (e.g., S
 
 This version of LongPhase-TO supports ONT data only. Please use ONT long-read sequencing data as input.
 
-Tumor purity is estimated by default with built-in ports of AMBER, COBALT and PURPLE, using the bundled GRCh38 resource files; no extra input is needed. Use `--purity` to set the purity directly, or `--disable-purple` to use LongPhase-TO's built-in estimate. If PURPLE cannot run (for example a non-GRCh38 reference or very sparse data), LongPhase-TO prints a warning and uses the built-in estimate. See [Tumor purity estimation](./docs/phase.md#tumor-purity-estimation-purple).
+Tumor purity is estimated by default with built-in ports of AMBER, COBALT and PURPLE, using the bundled GRCh38 resource files; no extra input is needed. Use `--purity` to set the purity directly (PURPLE is then skipped), or `--disable-purple` to use LongPhase-TO's built-in estimate. If PURPLE cannot run (for example a non-GRCh38 reference or very sparse data), LongPhase-TO prints a warning and uses the built-in estimate. See [Tumor purity estimation](./docs/phase.md#tumor-purity-estimation-purple).
 
 MethylXGB is an optional methylation-based filter for refining somatic variant calls.
 

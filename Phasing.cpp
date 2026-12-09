@@ -32,8 +32,9 @@ static const char *CORRECT_USAGE_MESSAGE =
 "   --loh                                  output LOH results. default: False\n\n"
 
 "somatic arguments:\n"
-"   --purity=[0~1]                         set sample purity directly; if omitted, use the PURPLE estimate (tumor DNA fraction),\n"
-"                                          or the built-in estimate with --disable-purple or when PURPLE cannot run.\n"
+"   --purity=[0~1]                         set sample purity directly (PURPLE is then skipped unless --purple-output-dir is given);\n"
+"                                          if omitted, use the PURPLE estimate (tumor DNA fraction), or the built-in estimate\n"
+"                                          with --disable-purple or when PURPLE cannot run.\n"
 "   --disable-calling                      disable longphase calling mode. default: False\n"
 "   --disable-pon-tag                      disable reading the VCF FILTER field PON to determine germline variants. default: False\n"
 "   --disable-refine-somatic               do not modify VCF FILTER based on somatic refinement. default: False\n"
@@ -547,7 +548,10 @@ void PhasingOptions(int argc, char** argv)
     // AMBER／COBALT 檔案時，從 --hmf-resource-dir（預設為執行檔旁的 resources/）補上全套；
     // 自行指定了任何一個，就完全照使用者給的（下方的「全給或全不給」檢查照舊）。
     // 預設目錄缺檔時只警告並改用內建估計；明確給了 --hmf-resource-dir 卻缺檔則是輸入錯誤。
-    if(!opt::disablePurple && opt::amberLoci.empty() && opt::amberExcludedBed.empty()
+    // 給了 --purity 時 PURPLE 的估計用不到，預設不跑；同時給了 --purple-output-dir 表示要 PURPLE 的輸出檔，照跑。
+    const bool purityGiven = opt::purity >= 0.0;
+    if(!opt::disablePurple && (!purityGiven || !opt::purpleOutputDir.empty())
+       && opt::amberLoci.empty() && opt::amberExcludedBed.empty()
        && opt::cobaltGcProfile.empty() && opt::cobaltExcludedRegions.empty()){
         const bool explicitDir = !opt::hmfResourceDir.empty();
         const std::string dir = explicitDir ? opt::hmfResourceDir : defaultHmfResourceDir();
@@ -646,7 +650,8 @@ void PhasingOptions(int argc, char** argv)
            || !opt::purpleCpDumpDir.empty())){
         std::cerr << SUBPROGRAM
                   << ": warning: the PURPLE options are ignored because PURPLE does not run"
-                  << " (--disable-purple, or the AMBER/COBALT resource files are not available).\n";
+                  << " (--disable-purple, --purity without --purple-output-dir, or the AMBER/COBALT resource files"
+                  << " are not available).\n";
     }
 
     if(opt::bamFile.size() > 1 && opt::enableMethylXgb){

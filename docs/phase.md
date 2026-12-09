@@ -89,7 +89,7 @@ longphase-to phase \
 #### Tumor purity estimation (PURPLE)
 By default, LongPhase-TO estimates tumor purity with built-in C++ ports of the tumor-only paths of [AMBER, COBALT and PURPLE](https://github.com/hartwigmedical/hmftools) from the Hartwig Medical Foundation. No extra input is needed: the GRCh38 resource files these steps use are bundled in `resources/`, and LongPhase-TO reads them from `resources/` next to the `longphase-to` binary (or from `../share/longphase-to/resources` relative to it, as in the Docker image). The purity written to the VCF header and used by the purity policy below is PURPLE's tumor DNA fraction, `p*psi / (p*psi + 2*(1-p))`, where `p` and `psi` are PURPLE's fitted purity and ploidy.
 
-- `--purity` still sets the purity directly.
+- `--purity` sets the purity directly, and PURPLE is then skipped unless `--purple-output-dir` asks for its output files.
 - `--disable-purple` uses LongPhase-TO's built-in purity estimate instead.
 - LongPhase-TO uses the built-in estimate and prints a warning when PURPLE cannot run: the resource files are not found, the reference does not match the GRCh38 resource files (the names and lengths of chr1-chr22 are checked), or the data are too sparse for the AMBER/COBALT segmentation (for example targeted or very low-coverage data).
 - With several `-b` BAM files, the reads of all files are counted together, as LongPhase-TO does for phasing.
@@ -117,8 +117,9 @@ optional arguments:
    --loh                                  output LOH results. default: False
 
 somatic arguments:
-   --purity=[0~1]                         set sample purity directly; if omitted, use the PURPLE estimate (tumor DNA fraction),
-                                          or the built-in estimate with --disable-purple or when PURPLE cannot run.
+   --purity=[0~1]                         set sample purity directly (PURPLE is then skipped unless --purple-output-dir is given);
+                                          if omitted, use the PURPLE estimate (tumor DNA fraction), or the built-in estimate
+                                          with --disable-purple or when PURPLE cannot run.
    --disable-calling                      disable longphase calling mode. default: False
    --disable-pon-tag                      disable reading the VCF FILTER field PON to determine germline variants. default: False
    --disable-refine-somatic               do not modify VCF FILTER based on somatic refinement. default: False
