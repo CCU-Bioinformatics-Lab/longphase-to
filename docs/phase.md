@@ -86,6 +86,15 @@ longphase-to phase \
 --ont # or --pb for PacBio Hifi
 ``` -->
 
+#### Tumor purity estimation (PURPLE)
+By default, LongPhase-TO estimates tumor purity with built-in C++ ports of the tumor-only paths of [AMBER, COBALT and PURPLE](https://github.com/hartwigmedical/hmftools) from the Hartwig Medical Foundation. No extra input is needed: the GRCh38 resource files these steps use are bundled in `resources/`, and LongPhase-TO reads them from `resources/` next to the `longphase-to` binary (or from `../share/longphase-to/resources` relative to it, as in the Docker image). The purity written to the VCF header and used by the purity policy below is PURPLE's tumor DNA fraction, `p*psi / (p*psi + 2*(1-p))`, where `p` and `psi` are PURPLE's fitted purity and ploidy.
+
+- `--purity` sets the purity directly, and PURPLE is then skipped unless `--purple-output-dir` asks for its output files.
+- `--disable-purple` uses LongPhase-TO's built-in purity estimate instead.
+- LongPhase-TO uses the built-in estimate and prints a warning when PURPLE cannot run: the resource files are not found, the reference does not match the GRCh38 resource files (the names and lengths of chr1-chr22 are checked), or the data are too sparse for the AMBER/COBALT segmentation (for example targeted or very low-coverage data).
+- With several `-b` BAM files, the reads of all files are counted together, as LongPhase-TO does for phasing.
+- `--hmf-resource-dir` points to another copy of the resource files. `--purple-output-dir` writes PURPLE's purity, segment and copy-number tables.
+
 #### Complete list of phase parameters
 ```text
 Usage:  phase [OPTION] ... READSFILE
@@ -99,6 +108,8 @@ require arguments:
                                           options: clairs_to_ss, clairs_to_ssrs, deepsomatic_to
 
 optional arguments:
+   --sv-file=NAME                         input SV vcf file.
+   --mod-file=NAME                        input modified vcf file.(produce by longphase modcall)
    -t, --threads=Num                      number of thread. default:1
    -o, --out-prefix=NAME                  prefix of phasing result. default: result
    --indels                               phase small indel. default: False
@@ -106,8 +117,10 @@ optional arguments:
    --loh                                  output LOH results. default: False
 
 somatic arguments:
-   --purity=[0~1]                         set sample purity directly; if omitted, estimate automatically.
-   --disable-calling                      disable longphase-to calling mode. default: False
+   --purity=[0~1]                         set sample purity directly (PURPLE is then skipped unless --purple-output-dir is given);
+                                          if omitted, use the PURPLE estimate (tumor DNA fraction), or the built-in estimate
+                                          with --disable-purple or when PURPLE cannot run.
+   --disable-calling                      disable longphase calling mode. default: False
    --disable-pon-tag                      disable reading the VCF FILTER field PON to determine germline variants. default: False
    --disable-refine-somatic               do not modify VCF FILTER based on somatic refinement. default: False
    --pon-file=NAME                        input PON VCF file. determines germline variants using position-based matching.
@@ -125,6 +138,41 @@ methylation XGBoost somatic refinement arguments:
    --methyl-window=Num                    variant-centered methylation window radius. default:2000
    --meth-high=[0~1]                      high methylation probability threshold. default:0.8
    --meth-low=[0~1]                       low methylation probability threshold. default:0.2
+
+PURPLE tumor purity arguments (PURPLE runs by default with the GRCh38 HMF resource files bundled in resources/):
+   --disable-purple                       use the built-in tumor purity estimate instead of PURPLE.
+   --hmf-resource-dir=DIR                 directory of the HMF resource files. default: resources/ next to the longphase-to binary,
+                                          or ../share/longphase-to/resources relative to it
+                                          giving any AMBER/COBALT file option below replaces the bundled set,
+                                          so all required AMBER and COBALT files must then be given.
+   --amber-loci=NAME                      AmberGermlineSites.38.tsv.gz. enables the AMBER consumer on the shared BAM scan.
+   --amber-excluded-bed=NAME              tumorOnlyExcludedSnp.38.bed. required together with --amber-loci.
+   --amber-output-dir=DIR                 write <sample>.amber.baf.tsv.gz, .amber.qc and .amber.baf.pcf into DIR.
+   --amber-sample=NAME                    sample id used for the AMBER output file names.
+   --amber-min-base-quality=Num           AMBER base quality threshold. default:13
+   --amber-min-map-quality=Num            AMBER mapping quality threshold. default:50
+   --cobalt-gc-profile=NAME               GC_profile.1000bp.38.cnp. enables the COBALT consumer.
+   --cobalt-excluded-regions=NAME         excluded regions tsv. required together with --cobalt-gc-profile.
+   --cobalt-diploid-bed=NAME              tumor-only diploid bed.gz. optional.
+   --cobalt-output-dir=DIR                write <sample>.cobalt.ratio.tsv.gz, .cobalt.ratio.pcf and .cobalt.gc.median.tsv.
+   --cobalt-sample=NAME                   sample id used for the COBALT output file names.
+   --cobalt-min-map-quality=Num           COBALT mapping quality threshold. default:10
+   --ensembl_data_dir=DIR                 Ensembl data cache for PURPLE. optional: used only for the DeletedGenes QC count.
+   --purple-output-dir=DIR                write the six PURPLE core outputs.
+   --purple-sample=NAME                   sample id used for the PURPLE output file names. default: --amber-sample
+   --disable-purple-loh-fill              do not fill AMBER BAF observations in longphase-to LOH segments before PURPLE fitting.
+                                          (the fill is on by default; it writes <sample>.purple.loh_fill.tsv)
+   --purple-loh-fill-min-coverage=Num     minimum fraction of a segment covered by longphase-to LOH for the fill. default:0.8
+   --purple-cpdump-dir=DIR                write PURPLE checkpoint dumps (CP-P*) into DIR.
+   --disable-purple-phased-baf            use the per-site folded median for the BAF of fitting regions instead of the
+                                          haplotype-orientation HMM over the first-round phased SNVs (the HMM is on by default).
+   --disable-purple-exclude-allosomes     tumor-only: fit purity on X too (PURPLE 4.4 behaviour). by default X and Y are
+                                          excluded from purity fitting (PURPLE 4.0-4.3 behaviour).
+   --disable-purple-loh-tdf-window        do not restrict PURPLE candidates to the tumor DNA fraction of LOH segments
+                                          (on by default with the phased BAF; it writes <sample>.purple.loh_tdf.tsv).
+   --disable-purple-scale-correction      do not refit at about twice the selected ploidy when the segment copy numbers sit on
+                                          the integer lattice of twice the ploidy (ploidy >= 2, within the LOH TDF window).
+                                          (on by default; it writes <sample>.purple.scale_check.tsv).
 
 parse alignment arguments:
    -q, --mappingQuality=Num               filter alignment if mapping quality is lower than threshold. default:1
