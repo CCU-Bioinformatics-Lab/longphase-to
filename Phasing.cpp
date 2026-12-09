@@ -55,9 +55,10 @@ static const char *CORRECT_USAGE_MESSAGE =
 
 "PURPLE tumor purity arguments (PURPLE runs by default with the GRCh38 HMF resource files bundled in resources/):\n"
 "   --disable-purple                       use the built-in tumor purity estimate instead of PURPLE.\n"
-"   --hmf-resource-dir=DIR                 directory of the HMF resource files. default: resources/ next to the longphase-to binary\n"
-"                                          the AMBER/COBALT file options below override single files; giving any of them\n"
-"                                          replaces the bundled set, so all required AMBER and COBALT files must then be given.\n"
+"   --hmf-resource-dir=DIR                 directory of the HMF resource files. default: resources/ next to the longphase-to binary,\n"
+"                                          or ../share/longphase-to/resources relative to it\n"
+"                                          giving any AMBER/COBALT file option below replaces the bundled set,\n"
+"                                          so all required AMBER and COBALT files must then be given.\n"
 "   --amber-loci=NAME                      AmberGermlineSites.38.tsv.gz. enables the AMBER consumer on the shared BAM scan.\n"
 "   --amber-excluded-bed=NAME              tumorOnlyExcludedSnp.38.bed. required together with --amber-loci.\n"
 "   --amber-output-dir=DIR                 write <sample>.amber.baf.tsv.gz, .amber.qc and .amber.baf.pcf into DIR.\n"
@@ -343,8 +344,9 @@ namespace opt
     static double purity = -1.0; // user-provided purity; negative means unset
 }
 
-// 執行檔所在目錄下的 resources/（release 壓縮檔與 repo 根目錄的配置相同）。
-// 取不到執行檔路徑時退回目前目錄下的 resources/。
+// 依序找：執行檔旁的 resources/（release 壓縮檔、repo 根目錄），
+// 以及 <執行檔目錄>/../share/longphase-to/resources（Docker 映像安裝到 /usr/local 的配置）。
+// 都沒有時回傳第一個，呼叫端會因缺檔而警告並改用內建 purity 估計。
 static std::string defaultHmfResourceDir()
 {
     char path[4096];
@@ -355,7 +357,15 @@ static std::string defaultHmfResourceDir()
     path[length] = '\0';
     std::string exe(path);
     const std::size_t slash = exe.find_last_of('/');
-    return (slash == std::string::npos ? std::string(".") : exe.substr(0, slash)) + "/resources";
+    const std::string exeDir = slash == std::string::npos ? std::string(".") : exe.substr(0, slash);
+    const std::string candidates[] = {exeDir + "/resources", exeDir + "/../share/longphase-to/resources"};
+    for(const std::string &dir : candidates){
+        std::ifstream probe((dir + "/AmberGermlineSites.38.tsv.gz").c_str());
+        if(probe.is_open()){
+            return dir;
+        }
+    }
+    return candidates[0];
 }
 
 void PhasingOptions(int argc, char** argv)

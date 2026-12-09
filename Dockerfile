@@ -16,7 +16,9 @@ RUN autoreconf -i && \
     ./configure --prefix=/usr/local && \
     make -j"$(nproc)" && \
     mv ./longphase-to /usr/local/bin/longphase-to && \
-    strip --strip-unneeded /usr/local/bin/longphase-to || true
+    mkdir -p /usr/local/share/longphase-to && \
+    cp -r ./resources /usr/local/share/longphase-to/resources && \
+    (strip --strip-unneeded /usr/local/bin/longphase-to || true)
 
 # ========= Runtime stage =========
 FROM ubuntu:20.04 AS runtime
