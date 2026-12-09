@@ -16,6 +16,15 @@ for o in Haplotag.o ParsingBam.o Util.o HaplotagProcess.o PhasingProcess.o Phasi
     [ -f "$root/$o" ] || { echo "FAIL: $o not found; run make first"; exit 1; }
     objs+=("$root/$o")
 done
+# the AMBER/COBALT/PURPLE/common objects PhasingProcess.o links against ($(AMBER_OBJ) in the Makefile,
+# which also lists the COBALT, PURPLE and common objects)
+for o in $(cd "$root" && make -s --no-print-directory -f Makefile -f - print-acp-objs <<'MK'
+print-acp-objs: ; @echo $(AMBER_OBJ)
+MK
+); do
+    [ -f "$root/$o" ] || { echo "FAIL: $o not found; run make first"; exit 1; }
+    objs+=("$root/$o")
+done
 # the libraries the longphase-to link uses (HTSLIB_LIB from config.mk, JEMLIB from the Makefile)
 libs="$(cd "$root" && make -s --no-print-directory -f Makefile -f - print-link-libs <<'MK'
 print-link-libs: ; @echo $(HTSLIB_LIB) $(JEMLIB)

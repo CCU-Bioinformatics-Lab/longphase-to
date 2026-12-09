@@ -416,7 +416,8 @@ PhasingProcess::PhasingProcess(PhasingParameters params)
     purple::InputData purpleInputs;
     purple::ChromosomeLengths purpleLengths;
     purple::LohFillInput purpleLohFill;
-    {
+    // AMBER 或 COBALT 任一未啟用就不跑 PURPLE，purity 走 v1.1.3 的 PurityCalculator（見下方）。
+    if(params.purpleEnabled()){
         for(const cobalt::ChromosomeSpec &c : cobaltPrescan.chromosomes){
             purpleLengths[c.name] = c.length;
         }
@@ -451,50 +452,59 @@ PhasingProcess::PhasingProcess(PhasingParameters params)
         }
     }
 
-    // ---- PURPLE → purity ----
-    // phased 段 BAF 取第一輪 phasing 的結果：先複製一份再 export（exportPhasingResult 只改寫傳入的
-    // PosPhasingResult，不動 graph），沒有第二輪時這份副本與最終 export 相同。取 VCF 會寫成
-    // GT 0|1／1|0 且有 PS 的 SNV（ParsingBam.cpp writeLine：GT＝genotype[0]，PS＝phaseSet[0] + 1，
-    // phaseSet ≤ 0 時寫 "."）。posPhasingResult 的 key 是 0-based，AMBER 是 1-based。
-    std::cerr << std::endl;
-    std::time_t purpleBegin = time(NULL);
-    std::cerr << "PURPLE ... ";
-    purple::PhasedSnvMap phased;
-    if(params.purplePhasedBaf){
-        std::vector<std::string> phasedChromosomes;
-        for(const auto &entry : chrInfoMap){
-            phasedChromosomes.push_back(entry.first);
-            phased[lp::stripChrPrefix(entry.first)];
-        }
-        #pragma omp parallel for schedule(dynamic) num_threads(params.numThreads)
-        for(int chrIdx = 0; chrIdx < static_cast<int>(phasedChromosomes.size()); chrIdx++){
-            ChrInfo &chrInfo = chrInfoMap.at(phasedChromosomes[chrIdx]);
-            PosPhasingResult firstRound = chrInfo.posPhasingResult;
-            if(chrInfo.vGraph != nullptr){ chrInfo.vGraph->exportPhasingResult(firstRound, chrInfo.LOHSegments); }
-            auto &target = phased.at(lp::stripChrPrefix(phasedChromosomes[chrIdx]));
-            for(const auto &posEntry : firstRound){
-                const PhasingResult &r = posEntry.second;
-                if(r.type != SNP || r.genotype.empty() || r.phaseSet.empty() || r.phaseSet[0] <= 0){ continue; }
-                if(r.genotype[0] != "0|1" && r.genotype[0] != "1|0"){ continue; }
-                target[posEntry.first + 1] = {r.genotype[0] == "1|0", r.phaseSet[0]};
+    double purity = params.purity;
+    if(params.purpleEnabled()){
+        // ---- PURPLE → purity ----
+        // phased 段 BAF 取第一輪 phasing 的結果：先複製一份再 export（exportPhasingResult 只改寫傳入的
+        // PosPhasingResult，不動 graph），沒有第二輪時這份副本與最終 export 相同。取 VCF 會寫成
+        // GT 0|1／1|0 且有 PS 的 SNV（ParsingBam.cpp writeLine：GT＝genotype[0]，PS＝phaseSet[0] + 1，
+        // phaseSet ≤ 0 時寫 "."）。posPhasingResult 的 key 是 0-based，AMBER 是 1-based。
+        std::cerr << std::endl;
+        std::time_t purpleBegin = time(NULL);
+        std::cerr << "PURPLE ... ";
+        purple::PhasedSnvMap phased;
+        if(params.purplePhasedBaf){
+            std::vector<std::string> phasedChromosomes;
+            for(const auto &entry : chrInfoMap){
+                phasedChromosomes.push_back(entry.first);
+                phased[lp::stripChrPrefix(entry.first)];
+            }
+            #pragma omp parallel for schedule(dynamic) num_threads(params.numThreads)
+            for(int chrIdx = 0; chrIdx < static_cast<int>(phasedChromosomes.size()); chrIdx++){
+                ChrInfo &chrInfo = chrInfoMap.at(phasedChromosomes[chrIdx]);
+                PosPhasingResult firstRound = chrInfo.posPhasingResult;
+                if(chrInfo.vGraph != nullptr){ chrInfo.vGraph->exportPhasingResult(firstRound, chrInfo.LOHSegments); }
+                auto &target = phased.at(lp::stripChrPrefix(phasedChromosomes[chrIdx]));
+                for(const auto &posEntry : firstRound){
+                    const PhasingResult &r = posEntry.second;
+                    if(r.type != SNP || r.genotype.empty() || r.phaseSet.empty() || r.phaseSet[0] <= 0){ continue; }
+                    if(r.genotype[0] != "0|1" && r.genotype[0] != "1|0"){ continue; }
+                    target[posEntry.first + 1] = {r.genotype[0] == "1|0", r.phaseSet[0]};
+                }
             }
         }
-    }
-    const purple::BestFit purpleFit = purple::runFromInputs(purpleCfg, purpleInputs, purpleLengths,
-            params.purpleLohFill ? &purpleLohFill : nullptr, params.purplePhasedBaf ? &phased : nullptr);
-    std::cerr<< difftime(time(NULL), purpleBegin) << "s\n";
+        const purple::BestFit purpleFit = purple::runFromInputs(purpleCfg, purpleInputs, purpleLengths,
+                params.purpleLohFill ? &purpleLohFill : nullptr, params.purplePhasedBaf ? &phased : nullptr);
+        std::cerr<< difftime(time(NULL), purpleBegin) << "s\n";
 
-    // purity 沿用舊介面的名稱，值是 tumor DNA fraction：TDF = p·ψ / (p·ψ + 2(1 − p))，
-    // p、ψ 為 PURPLE 最佳解的 purity 與 ploidy。0.7／0.9 的 refinement 門檻定在這個尺度上。
-    // 舊的 PurityCalculator（PhasingGraph.h）保留但不再呼叫。
-    const double purplePurity = purpleFit.fit.purity;
-    const double purplePloidy = purpleFit.fit.ploidy;
-    const double purpleTdf = purplePurity * purplePloidy / (purplePurity * purplePloidy + 2 * (1 - purplePurity));
-    std::cerr << "PURPLE purity " << purplePurity << ", ploidy " << purplePloidy
-              << ", tumor DNA fraction " << purpleTdf << "\n";
-    double purity = params.purity;
-    if (purity < 0.0) {
-        purity = purpleTdf;
+        // purity 沿用舊介面的名稱，值是 tumor DNA fraction：TDF = p·ψ / (p·ψ + 2(1 − p))，
+        // p、ψ 為 PURPLE 最佳解的 purity 與 ploidy。0.7／0.9 的 refinement 門檻定在這個尺度上。
+        // 沒有 PURPLE 時改用 PurityCalculator（PhasingGraph.h），即 v1.1.3 的估計。
+        const double purplePurity = purpleFit.fit.purity;
+        const double purplePloidy = purpleFit.fit.ploidy;
+        const double purpleTdf = purplePurity * purplePloidy / (purplePurity * purplePloidy + 2 * (1 - purplePurity));
+        std::cerr << "PURPLE purity " << purplePurity << ", ploidy " << purplePloidy
+                  << ", tumor DNA fraction " << purpleTdf << "\n";
+        if (purity < 0.0) {
+            purity = purpleTdf;
+        }
+    } else if (purity < 0.0) {
+        // v1.1.3 的自動估計：沒有給 AMBER／COBALT 參數的指令，輸出與 v1.1.3 相同。
+        std::map<std::string, std::map<double, int>> mergedPloidyRatioMap;
+        for (const auto& chrInfo : chrInfoMap) {
+            mergedPloidyRatioMap[chrInfo.first] = chrInfo.second.ploidyRatioMap;
+        }
+        purity = PurityCalculator::getPurity(mergedPloidyRatioMap, params.resultPrefix, params.caller, chrInfoMap, fastaParser.chrLength);
     }
     std::cerr << std::endl;
     std::cerr << "purity: " << purity << (params.purity >= 0.0 ? " (--purity)" : "") << std::endl;

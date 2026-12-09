@@ -31,7 +31,8 @@ static const char *CORRECT_USAGE_MESSAGE =
 "   --loh                                  output LOH results. default: False\n\n"
 
 "somatic arguments:\n"
-"   --purity=[0~1]                         set sample purity directly; if omitted, use the PURPLE estimate (tumor DNA fraction).\n"
+"   --purity=[0~1]                         set sample purity directly; if omitted, use the PURPLE estimate (tumor DNA fraction)\n"
+"                                          when both the AMBER and COBALT options are given, otherwise estimate automatically.\n"
 "   --disable-calling                      disable longphase calling mode. default: False\n"
 "   --disable-pon-tag                      disable reading the VCF FILTER field PON to determine germline variants. default: False\n"
 "   --disable-refine-somatic               do not modify VCF FILTER based on somatic refinement. default: False\n"
@@ -51,7 +52,7 @@ static const char *CORRECT_USAGE_MESSAGE =
 "   --meth-high=[0~1]                      high methylation probability threshold. default:0.8\n"
 "   --meth-low=[0~1]                       low methylation probability threshold. default:0.2\n\n"
 
-"AMBER integration arguments (all optional; none given = AMBER disabled):\n"
+"AMBER/COBALT/PURPLE purity arguments (all optional; PURPLE runs only when both the AMBER and COBALT options are given):\n"
 "   --amber-loci=NAME                      AmberGermlineSites.38.tsv.gz. enables the AMBER consumer on the shared BAM scan.\n"
 "   --amber-excluded-bed=NAME              tumorOnlyExcludedSnp.38.bed. required together with --amber-loci.\n"
 "   --amber-output-dir=DIR                 write <sample>.amber.baf.tsv.gz, .amber.qc and .amber.baf.pcf into DIR.\n"
@@ -513,14 +514,9 @@ void PhasingOptions(int argc, char** argv)
         die = true;
     }
 
-    // purity 由 PURPLE 決定，PURPLE 又消費 AMBER 與 COBALT 的結果，所以兩者都是必填。
+    // AMBER 與 COBALT 都給時才跑 PURPLE，由 PURPLE 決定 purity；都不給時維持 v1.1.3 的行為
+    // （沒有 --purity 就用 PurityCalculator 自動估），既有的指令不需要多給任何檔案。
     // --ensembl_data_dir 選填：只用於 QC 的 deleted-gene 計數，不影響 purity／ploidy。
-    if(opt::amberLoci.empty() || opt::cobaltGcProfile.empty()){
-        std::cerr << SUBPROGRAM
-                  << ": purity is estimated by PURPLE, which needs both the AMBER"
-                  << " (--amber-loci) and COBALT (--cobalt-gc-profile) options.\n";
-        die = true;
-    }
     if(!opt::purpleEnsemblDataDir.empty()){
         std::ifstream openDir((opt::purpleEnsemblDataDir + "/ensembl_gene_data.csv").c_str());
         if(!openDir.is_open()){
