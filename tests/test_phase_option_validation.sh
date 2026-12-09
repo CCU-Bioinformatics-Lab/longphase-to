@@ -86,6 +86,30 @@ check rejected "--amber-loci and --amber-excluded-bed must be given together" pr
 check accepted "AMBER prescan" present
 check accepted "AMBER prescan" absent --purity=0.5
 check accepted "AMBER prescan" present --purity=0.5 --purple-output-dir=op
+# The same holds when the AMBER/COBALT files are given explicitly instead of from resources/.
+res="$root/resources"
+explicit=(--amber-loci="$res/AmberGermlineSites.38.tsv.gz" --amber-excluded-bed="$res/tumorOnlyExcludedSnp.38.bed"
+    --cobalt-gc-profile="$res/GC_profile.1000bp.38.cnp.gz" --cobalt-excluded-regions="$res/excluded_regions.38.tsv")
+check accepted "$purple_ignored" absent "${explicit[@]}" --purple-sample=S
+check accepted "$purple_ignored" present "${explicit[@]}" --purple-sample=S --purity=0.5
+check accepted "$purple_ignored" absent "${explicit[@]}" --purple-sample=S --purity=0.5 --purple-output-dir=op
+
+# Several BAM files are pooled for AMBER/COBALT only when their chromosome dictionaries match;
+# otherwise PURPLE falls back to the built-in estimate before the AMBER prescan.
+printf '@HD\tVN:1.6\n@SQ\tSN:chr1\tLN:248956422\n@SQ\tSN:chr2\tLN:242193529\n' > "$work/a.sam"
+printf '@HD\tVN:1.6\n@SQ\tSN:chr1\tLN:248956422\n' > "$work/b.sam"
+cp "$work/a.sam" "$work/c.sam"
+for pair in "b.sam differ" "c.sam same"; do
+    set -- $pair
+    err="$(cd "$work" && timeout 120 "$bin" phase -s in.vcf -r ref.fa -b a.sam -b "$1" -c clairs_to_ss -o out 2>&1 >/dev/null)"
+    if [ "$2" = differ ]; then
+        grep -qF "differ from those of a.sam" <<<"$err" && ! grep -qF "AMBER prescan" <<<"$err" \
+            || { echo "FAIL: expected the BAM dictionary fallback for -b a.sam -b $1"; fail=1; }
+    else
+        ! grep -qF "differ from those of" <<<"$err" && grep -qF "AMBER prescan" <<<"$err" \
+            || { echo "FAIL: expected AMBER to run for -b a.sam -b $1"; fail=1; }
+    fi
+done
 
 if [ "$fail" -ne 0 ]; then
     exit 1

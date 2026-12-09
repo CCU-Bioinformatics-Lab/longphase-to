@@ -87,6 +87,9 @@ std::vector<Cluster> clustersForChromosome(const std::string &chromosome, const 
     for(std::size_t i = 0; i < positions.size(); ++i){
         const PcfPosition &position = positions[i];
         if(position.position == 1){ continue; }
+        if(ratios.empty()){
+            throw std::runtime_error("no COBALT read depth ratios on chromosome " + chromosome);
+        }
         while(cobaltIndex < static_cast<int>(ratios.size()) - 1 && ratios[static_cast<std::size_t>(cobaltIndex)]->position < position.position){
             ++cobaltIndex;
         }

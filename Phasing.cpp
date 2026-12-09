@@ -644,8 +644,11 @@ void PhasingOptions(int argc, char** argv)
         }
     }
 
-    // PURPLE 只在 AMBER 與 COBALT 都啟用且沒有 --disable-purple 時執行；否則提醒 PURPLE 的選項不會生效。
-    if((opt::disablePurple || opt::amberLoci.empty() || opt::cobaltGcProfile.empty())
+    // PURPLE 只在 AMBER 與 COBALT 都啟用、沒有 --disable-purple、且沒有只給 --purity 時執行；
+    // 否則提醒 PURPLE 的選項不會生效。給了 --purity 而沒有 --purple-output-dir 時，即使自行指定了
+    // AMBER／COBALT 檔案也不跑 PURPLE（AMBER／COBALT 照使用者的指定執行）。
+    const bool skipPurple = opt::disablePurple || (opt::purity >= 0.0 && opt::purpleOutputDir.empty());
+    if((skipPurple || opt::amberLoci.empty() || opt::cobaltGcProfile.empty())
        && (!opt::purpleOutputDir.empty() || !opt::purpleSample.empty() || !opt::purpleEnsemblDataDir.empty()
            || !opt::purpleCpDumpDir.empty())){
         std::cerr << SUBPROGRAM
@@ -897,7 +900,8 @@ int PhasingMain(int argc, char** argv, std::string in_version)
     ecParams.purpleExcludeAllosomes = opt::purpleExcludeAllosomes;
     ecParams.purpleLohTdfWindow = opt::purpleLohTdfWindow;
     ecParams.purpleScaleCorrection = opt::purpleScaleCorrection;
-    ecParams.purpleDisabled = opt::disablePurple;
+    // 與 parseOptions 的 skipPurple 相同：--disable-purple，或給了 --purity 而沒有 --purple-output-dir。
+    ecParams.purpleDisabled = opt::disablePurple || (opt::purity >= 0.0 && opt::purpleOutputDir.empty());
     ecParams.cobaltMinMapQuality = opt::cobaltMinMapQuality;
 
     PhasingProcess processor(ecParams);

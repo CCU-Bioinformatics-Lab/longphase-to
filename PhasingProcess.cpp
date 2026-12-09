@@ -17,6 +17,7 @@
 
 #include <cmath>
 #include <htslib/faidx.h>
+#include <htslib/sam.h>
 
 // 內建 HMF 參考檔是 GRCh38。GC profile 每條 1–22 號染色體的 contig 名稱必須出現在 -r 的參考序列，
 // 而且最後一個 1 kb window 的起點必須等於 floor((contig 長度 − 1) / 1000) × 1000。
@@ -51,6 +52,37 @@ static std::string referenceMismatch(const cobalt::GcProfileData &gcData, const 
     }
     fai_destroy(fai);
     return reason;
+}
+
+// AMBER 與 COBALT 的染色體清單取自第一個 BAM 的 header（1–22、X、Y）。多個 BAM 合併使用時，
+// 其餘 BAM 的這些 @SQ（名稱、長度、順序）必須相同，結果才等同把它們合成一個 BAM。
+// 不同時回傳原因（PURPLE 改用內建估計）；相同時回傳空字串。
+static std::string bamDictionaryMismatch(const std::vector<std::string> &bamFiles)
+{
+    std::vector<std::pair<std::string, long long>> first;
+    for(std::size_t b = 0; b < bamFiles.size(); ++b){
+        samFile *fp = sam_open(bamFiles[b].c_str(), "r");
+        sam_hdr_t *hdr = fp == nullptr ? nullptr : sam_hdr_read(fp);
+        if(hdr == nullptr){
+            if(fp != nullptr){ sam_close(fp); }
+            return "cannot read the header of " + bamFiles[b];
+        }
+        std::vector<std::pair<std::string, long long>> dictionary;
+        for(int i = 0; i < sam_hdr_nref(hdr); ++i){
+            const char *name = sam_hdr_tid2name(hdr, i);
+            if(name != nullptr && lp::isHumanChromosome(name)){
+                dictionary.emplace_back(name, static_cast<long long>(sam_hdr_tid2len(hdr, i)));
+            }
+        }
+        sam_hdr_destroy(hdr);
+        sam_close(fp);
+        if(b == 0){
+            first.swap(dictionary);
+        }else if(dictionary != first){
+            return "the chromosomes in the header of " + bamFiles[b] + " differ from those of " + bamFiles.front();
+        }
+    }
+    return "";
 }
 
 PhasingProcess::PhasingProcess(PhasingParameters params)
@@ -178,7 +210,10 @@ PhasingProcess::PhasingProcess(PhasingParameters params)
     // AMBER／COBALT 的 prescan 失敗或參考序列不是 GRCh38 時，在共用走訪前就停用兩者（見下方），
     // purity 改用內建估計；longphase-to 自身的走訪與 --disable-purple 相同。
     std::string acpFailure;
-    if(params.amberEnabled()) try {
+    if(params.bamFile.size() > 1 && (params.amberEnabled() || params.cobaltEnabled())){
+        acpFailure = bamDictionaryMismatch(params.bamFile);
+    }
+    if(params.amberEnabled() && acpFailure.empty()) try {
         amberCfg.lociPath = params.amberLoci;
         amberCfg.bedPath = params.amberExcludedBed;
         amberCfg.tumorBam = params.bamFile.front();
